@@ -1,0 +1,6 @@
+# Saved camera settings
+data/
+# Decompiled vendor code: kept locally for reference, not ours to publish
+decompiled/
+*.bak*
+__pycache__/

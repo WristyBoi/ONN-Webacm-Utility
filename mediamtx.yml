@@ -1,0 +1,20 @@
+logLevel: info
+rtmp: no
+srt: no
+hls: no
+moq: no
+rtspTransports: [tcp]
+rtspAddress: 127.0.0.1:8554
+webrtcAddress: :8889
+webrtcLocalUDPAddress: :8189
+webrtcAllowOrigins: ['*']
+paths:
+  cam:
+    # Starts ffmpeg only while someone is watching; stops it 10s after the last viewer leaves.
+    runOnDemand: >-
+      ffmpeg -hide_banner -loglevel warning
+      -f v4l2 -input_format mjpeg -video_size 1280x720 -framerate 30 -i /dev/video0
+      -c:v libx264 -preset ultrafast -tune zerolatency -profile:v baseline -pix_fmt yuv420p -bf 0 -g 60 -b:v 2500k
+      -f rtsp rtsp://127.0.0.1:8554/cam
+    runOnDemandRestart: yes
+    runOnDemandCloseAfter: 10s

@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Webcam</title>
+<style>
+  :root { color-scheme: dark; --bg:#0d0f12; --panel:#14171c; --line:#262c34; --text:#e6e8eb; --muted:#9aa3ad; --accent:#3b82f6; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text);
+         font: 14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
+  h1 { font-size: 17px; font-weight: 600; margin: 0; }
+  #status { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); }
+  #dot { width: 9px; height: 9px; border-radius: 50%; background: #6b7280; }
+  #dot.live { background: #ef4444; box-shadow: 0 0 6px #ef4444; }
+  #dot.wait { background: #f59e0b; }
+  .spacer { flex: 1; }
+  button, select { background: #1f242b; color: var(--text); border: 1px solid #2f3640; border-radius: 6px;
+           padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; }
+  button:hover { background: #2a3039; }
+  button:disabled { opacity: .4; cursor: default; }
+  .layout { flex: 1; display: flex; gap: 16px; padding: 0 16px 16px; align-items: flex-start; }
+  .stage { flex: 1; min-width: 0; }
+  .frame { position: relative; width: 100%; aspect-ratio: 16 / 9; background: #000; border-radius: 8px; overflow: hidden; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; background: #000; }
+  #msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+         text-align: center; padding: 24px; color: var(--muted); pointer-events: none; }
+  aside { width: 300px; flex: none; background: var(--panel); border: 1px solid var(--line); border-radius: 8px;
+          max-height: calc(100vh - 80px); overflow-y: auto; }
+  aside.hidden { display: none; }
+  details { border-bottom: 1px solid var(--line); }
+  details:last-of-type { border-bottom: 0; }
+  summary { padding: 11px 14px; font-weight: 600; cursor: pointer; list-style: none; display: flex; justify-content: space-between; }
+  summary::after { content: "▸"; color: var(--muted); }
+  details[open] summary::after { content: "▾"; }
+  .sec { padding: 0 14px 12px; display: flex; flex-direction: column; gap: 12px; }
+  .row label { display: flex; justify-content: space-between; color: var(--muted); font-size: 12.5px; margin-bottom: 4px; }
+  .row label b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .row.off { opacity: .45; }
+  input[type=range] { width: 100%; accent-color: var(--accent); margin: 0; }
+  .toggle { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+  .toggle input { width: 18px; height: 18px; accent-color: var(--accent); }
+  .zoomrow { display: flex; align-items: center; gap: 8px; }
+  .zoomrow input { flex: 1; }
+  .zoomrow button { width: 34px; padding: 6px 0; font-size: 16px; line-height: 1; }
+  .pad { display: grid; grid-template-columns: repeat(3, 38px); gap: 4px; justify-content: center; }
+  .pad button { padding: 7px 0; }
+  .hint { color: var(--muted); font-size: 12px; margin: 0; }
+  .foot { padding: 12px 14px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  #err { color: #f87171; font-size: 12px; padding: 0 14px 10px; display: none; }
+  @media (max-width: 860px) { .layout { flex-direction: column; } aside { width: 100%; max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Webcam</h1>
+  <span id="status"><span id="dot"></span><span id="state">Connecting…</span></span>
+  <span class="spacer"></span>
+  <button id="snap" title="Save a still image">Snapshot</button>
+  <button id="full" title="Full screen">Full screen</button>
+  <button id="toggleCtl" title="Show or hide camera settings">Settings</button>
+</header>
+<div class="layout">
+  <div class="stage">
+    <div class="frame" id="frame">
+      <video id="video" autoplay muted playsinline></video>
+      <div id="msg">Connecting to the camera…</div>
+    </div>
+  </div>
+  <aside id="panel">
+    <details open>
+      <summary>Zoom</summary>
+      <div class="sec">
+        <div class="zoomrow">
+          <button data-zoom="-1" title="Zoom out">−</button>
+          <input type="range" id="zoom_absolute" aria-label="Zoom">
+          <button data-zoom="1" title="Zoom in">+</button>
+        </div>
+        <div class="pad" id="pad" title="Move around while zoomed in">
+          <span></span><button data-move="tilt:-1" title="Up">▲</button><span></span>
+          <button data-move="pan:-1" title="Left">◀</button><button data-move="center" title="Center">●</button><button data-move="pan:1" title="Right">▶</button>
+          <span></span><button data-move="tilt:1" title="Down">▼</button><span></span>
+        </div>
+        <p class="hint" id="padHint">Zoom in to move around the picture.</p>
+      </div>
+    </details>
+    <details open>
+      <summary>Ring light</summary>
+      <div class="sec" id="light"></div>
+    </details>
+    <details open>
+      <summary>Picture</summary>
+      <div class="sec" id="picture"></div>
+    </details>
+    <details>
+      <summary>Focus</summary>
+      <div class="sec" id="focus"></div>
+    </details>
+    <details>
+      <summary>Exposure</summary>
+      <div class="sec" id="exposure"></div>
+    </details>
+    <details>
+      <summary>Color</summary>
+      <div class="sec" id="color"></div>
+    </details>
+    <div id="err"></div>
+    <div class="foot">
+      <span class="hint">Settings are saved.</span>
+      <button id="reset" title="Put every setting back to the camera's default">Reset</button>
+    </div>
+  </aside>
+</div>
+<script>
+// ---------- Video: WebRTC (WHEP) from mediamtx on the same host, port 8889 ----------
+const WHEP = `${location.protocol}//${location.hostname}:8889/cam/whep`;
+const video = document.getElementById('video');
+const msg = document.getElementById('msg');
+const dot = document.getElementById('dot');
+const state = document.getElementById('state');
+let pc = null, retryTimer = null;
+
+function setState(kind, text, overlay) {
+  dot.className = kind; state.textContent = text;
+  msg.textContent = overlay || ''; msg.style.display = overlay ? 'flex' : 'none';
+}
+function scheduleRetry(why) {
+  if (pc) { pc.close(); pc = null; }
+  setState('wait', 'Reconnecting…', why + ' Retrying in 3 seconds…');
+  clearTimeout(retryTimer); retryTimer = setTimeout(connect, 3000);
+}
+async function connect() {
+  setState('wait', 'Connecting…', 'Connecting to the camera…');
+  pc = new RTCPeerConnection();
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.ontrack = (e) => { video.srcObject = e.streams[0]; };
+  pc.onconnectionstatechange = () => {
+    if (!pc) return;
+    if (pc.connectionState === 'connected') setState('live', 'Live');
+    if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) scheduleRetry('Lost the stream.');
+  };
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    const res = await fetch(WHEP, { method: 'POST', headers: { 'Content-Type': 'application/sdp' }, body: pc.localDescription.sdp });
+    if (!res.ok) throw new Error(res.status === 404 ? 'The camera is not streaming.' : `Server said ${res.status}.`);
+    await pc.setRemoteDescription({ type: 'answer', sdp: await res.text() });
+  } catch (err) {
+    scheduleRetry(err.message.startsWith('Failed to fetch') ? 'Can\u2019t reach the stream server.' : err.message);
+  }
+}
+
+document.getElementById('full').onclick = () => {
+  const el = document.getElementById('frame');
+  (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen()).catch(() => {});
+};
+document.getElementById('snap').onclick = () => {
+  if (!video.videoWidth) return;
+  const c = document.createElement('canvas');
+  c.width = video.videoWidth; c.height = video.videoHeight;
+  c.getContext('2d').drawImage(video, 0, 0);
+  const a = document.createElement('a');
+  a.download = 'webcam-' + new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19) + '.png';
+  a.href = c.toDataURL('image/png'); a.click();
+};
+
+// ---------- Camera controls (via /api on this page's server) ----------
+const panel = document.getElementById('panel');
+const errBox = document.getElementById('err');
+document.getElementById('toggleCtl').onclick = () => {
+  panel.classList.toggle('hidden');
+  localStorage.setItem('webcamPanel', panel.classList.contains('hidden') ? 'hidden' : 'shown');
+};
+if (localStorage.getItem('webcamPanel') === 'hidden') panel.classList.add('hidden');
+
+// Which sliders/toggles go in which section. [control name, label, kind]
+const LAYOUT = {
+  light:    [['ring_light', 'Brightness', 'menu']],
+  picture:  [['brightness', 'Brightness'], ['contrast', 'Contrast'], ['saturation', 'Saturation'],
+             ['sharpness', 'Sharpness'], ['gamma', 'Gamma']],
+  focus:    [['focus_automatic_continuous', 'Autofocus', 'toggle'], ['focus_absolute', 'Focus distance']],
+  exposure: [['auto_exposure', 'Auto exposure', 'autoexp'], ['exposure_time_absolute', 'Exposure time'],
+             ['exposure_dynamic_framerate', 'Low-light boost (slower frame rate)', 'toggle'],
+             ['gain', 'Gain'], ['backlight_compensation', 'Backlight compensation'],
+             ['power_line_frequency', 'Light flicker fix', 'menu']],
+  color:    [['white_balance_automatic', 'Auto white balance', 'toggle'],
+             ['white_balance_temperature', 'Color temperature (K)'], ['hue', 'Hue']],
+};
+let ctrls = {};          // name -> control info from the API
+let dragging = null;     // name of the slider being dragged, so refreshes don't fight the user
+
+function build() {
+  for (const [sec, items] of Object.entries(LAYOUT)) {
+    const box = document.getElementById(sec);
+    box.innerHTML = '';
+    for (const [name, label, kind] of items) {
+      const c = ctrls[name];
+      if (!c) continue;
+      const row = document.createElement('div');
+      row.className = 'row'; row.dataset.name = name;
+      if (kind === 'toggle' || kind === 'autoexp') {
+        row.innerHTML = `<div class="toggle"><span>${label}</span><input type="checkbox"></div>`;
+        row.querySelector('input').onchange = (e) =>
+          send({ [name]: kind === 'autoexp' ? (e.target.checked ? 3 : 1) : (e.target.checked ? 1 : 0) });
+      } else if (kind === 'menu') {
+        row.innerHTML = `<label><span>${label}</span></label><select style="width:100%"></select>`;
+        const sel = row.querySelector('select');
+        for (const o of c.options || []) sel.add(new Option(o.label, o.value));
+        sel.onchange = () => send({ [name]: +sel.value });
+      } else {
+        row.innerHTML = `<label><span>${label}</span><b></b></label><input type="range">`;
+        wireSlider(row.querySelector('input'), name, row.querySelector('b'));
+      }
+      box.appendChild(row);
+    }
+  }
+  wireSlider(document.getElementById('zoom_absolute'), 'zoom_absolute');
+}
+
+function wireSlider(input, name, readout) {
+  const c = ctrls[name];
+  input.min = c.min; input.max = c.max; input.step = c.step || 1;
+  let t = null;
+  input.oninput = () => {
+    dragging = name;
+    if (readout) readout.textContent = input.value;
+    clearTimeout(t); t = setTimeout(() => send({ [name]: +input.value }), 120);
+  };
+  input.onchange = () => { clearTimeout(t); send({ [name]: +input.value }).finally(() => { dragging = null; }); };
+}
+
+function render() {
+  for (const row of document.querySelectorAll('aside .row')) {
+    const c = ctrls[row.dataset.name];
+    if (!c) continue;
+    const inactive = c.flags.includes('inactive');
+    row.classList.toggle('off', inactive);
+    const input = row.querySelector('input, select');
+    input.disabled = inactive;
+    if (dragging === c.name) continue;
+    if (input.type === 'checkbox') input.checked = c.name === 'auto_exposure' ? c.value === 3 : !!c.value;
+    else input.value = c.value;
+    const b = row.querySelector('b'); if (b) b.textContent = c.value;
+  }
+  const z = ctrls.zoom_absolute;
+  if (z) {
+    if (dragging !== 'zoom_absolute') document.getElementById('zoom_absolute').value = z.value;
+    document.querySelectorAll('[data-zoom]').forEach(b => {
+      b.disabled = (+b.dataset.zoom < 0 && z.value <= z.min) || (+b.dataset.zoom > 0 && z.value >= z.max);
+    });
+    const zoomed = z.value > z.min;
+    document.querySelectorAll('#pad button').forEach(b => b.disabled = !zoomed);
+    document.getElementById('padHint').textContent = zoomed ? 'Use the arrows to look around.' : 'Zoom in to move around the picture.';
+  }
+}
+
+function apply(data) {
+  ctrls = Object.fromEntries((data.controls || []).map(c => [c.name, c]));
+  const errs = data.errors || [];
+  errBox.textContent = errs.length ? 'Some settings didn\u2019t apply: ' + errs.join('; ') : '';
+  errBox.style.display = errs.length ? 'block' : 'none';
+}
+
+async function api(path, body) {
+  const res = await fetch(path, body === undefined ? {} :
+    { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`settings server said ${res.status}`);
+  return res.json();
+}
+let queue = Promise.resolve();
+function send(values) {   // send changes one at a time, in order
+  queue = queue.then(() => api('/api/controls', values)).then(d => { apply(d); render(); })
+    .catch(e => { errBox.textContent = 'Couldn\u2019t change the setting: ' + e.message; errBox.style.display = 'block'; });
+  return queue;
+}
+
+document.querySelectorAll('[data-zoom]').forEach(b => b.onclick = () => {
+  const z = ctrls.zoom_absolute;
+  send({ zoom_absolute: Math.max(z.min, Math.min(z.max, z.value + +b.dataset.zoom)) });
+});
+document.querySelectorAll('[data-move]').forEach(b => b.onclick = () => {
+  if (b.dataset.move === 'center') return send({ pan_absolute: 0, tilt_absolute: 0 });
+  const [axis, dir] = b.dataset.move.split(':');
+  const c = ctrls[axis + '_absolute'];
+  if (!c) return;
+  send({ [c.name]: Math.max(c.min, Math.min(c.max, c.value + dir * (c.step || 1))) });
+});
+document.getElementById('reset').onclick = () => {
+  if (!confirm('Put every camera setting back to its default?')) return;
+  queue = queue.then(() => api('/api/reset', {})).then(d => { apply(d); render(); });
+};
+
+async function loadControls() {
+  try {
+    apply(await api('/api/controls'));
+    build(); render();
+  } catch (e) {
+    errBox.textContent = 'Camera settings aren\u2019t available right now (' + e.message + ').';
+    errBox.style.display = 'block';
+  }
+}
+// Keep the panel in step if someone else changes a setting from another device.
+setInterval(() => { if (!dragging && !document.hidden) api('/api/controls').then(d => { apply(d); render(); }).catch(() => {}); }, 10000);
+
+connect();
+loadControls();
+</script>
+</body>
+</html>

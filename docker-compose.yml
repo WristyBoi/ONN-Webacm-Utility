@@ -1,0 +1,35 @@
+# Webcam viewer: mediamtx turns /dev/video0 into a WebRTC stream; nginx serves the page.
+# Page: http://<this-machine>:8095
+services:
+  mediamtx:
+    image: bluenviron/mediamtx:latest-ffmpeg
+    container_name: webcam-mediamtx
+    network_mode: host          # WebRTC on :8889 (http) + :8189/udp, RTSP :8554 (localhost use)
+    devices:
+      - /dev/video0:/dev/video0
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: 10m}}
+  page:
+    image: nginx:alpine
+    container_name: webcam-page
+    ports:
+      - 8095:80
+    volumes:
+      - ./www:/usr/share/nginx/html:ro
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on: [controls]
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: 10m}}
+  controls:
+    # Small API (reached only through the page at /api/) that sets zoom, focus, exposure, etc.
+    build: ./controls
+    image: webcam-controls:local
+    container_name: webcam-controls
+    devices:
+      - /dev/video0:/dev/video0
+    volumes:
+      - ./data:/data
+    restart: unless-stopped
+    logging: {driver: json-file, options: {max-size: 10m}}
